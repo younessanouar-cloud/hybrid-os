@@ -1,0 +1,27 @@
+=== HYBRID OS — rapport installation & mesures (VM QEMU TCG) ===
+Date (UTC)          : 2026-11-28 19:57:09
+ISO                 : iso/bootiso/install.iso
+Phase B installation: 2641s (TCG)
+Phase C jusqu'à SSH  : 15s (TCG — émulation, PAS représentatif du matériel)
+
+--- Identité du système installé ---
+7.3.6-300.fc45.x86_64
+Fedora release 45 (Forty Five)
+
+--- Sécurité (critères doc 09) ---
+SELinux (attendu Enforcing) : Current mode:                   enforcing
+
+--- Mesures (TCG = base reproductible, pas du matériel réel) ---
+--- RAM au repos (free -m) ---
+               total        used        free      shared  buff/cache   available
+Mem:            3891         889        1726          35        1546        3002
+Swap:           3890           0        3890
+--- systemd-analyze ---
+Startup finished in 6.296s (kernel) + 20.925s (initrd) + 2min 46.884s (userspace) = 3min 14.105s 
+graphical.target reached after 2min 46.876s in userspace.
+--- uptime ---
+ 20:59:30 up 3 min,  1 user,  load average: 6,67, 3,56, 1,40
+--- bootc status (extrait) ---
+
+Rappel honnêteté : mesures en émulation TCG. Objectifs cahier des charges
+(RAM ≤ 1,8 Go, boot ≤ 20 s) : à mesurer sur machine de référence (doc 09 §3).
