@@ -93,7 +93,7 @@ qemu-img create -f qcow2 "$WORK/disk.qcow2" "${DISK_GB}G" >/dev/null
 mkdir -p "$WORK/tpmstate"
 swtpm socket --tpmstate dir="$WORK/tpmstate" \
   --ctrl type=unixio,path="$WORK/swtpm-sock" \
-  --log --log-level=20 &
+  --log file="$WORK/swtpm.log" &
 SWTPM_PID=$!
 for i in $(seq 1 10); do [ -S "$WORK/swtpm-sock" ] && break; sleep 0.5; done
 [ -S "$WORK/swtpm-sock" ] || fail "swtpm socket absent"
