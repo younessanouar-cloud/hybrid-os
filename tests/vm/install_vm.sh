@@ -89,6 +89,16 @@ echo "Paramètres install : $APPEND_INSTALL"
 
 qemu-img create -f qcow2 "$WORK/disk.qcow2" "${DISK_GB}G" >/dev/null
 
+# --- TPM 2.0 émulé (ADR-010 D4) : swtpm + QEMU tpm-crb ---
+mkdir -p "$WORK/tpmstate"
+swtpm socket --tpmstate dir="$WORK/tpmstate" \
+  --ctrl type=unixio,path="$WORK/swtpm-sock" \
+  --log --log-level=20 &
+SWTPM_PID=$!
+for i in $(seq 1 10); do [ -S "$WORK/swtpm-sock" ] && break; sleep 0.5; done
+[ -S "$WORK/swtpm-sock" ] || fail "swtpm socket absent"
+echo "TPM 2.0 émulé (swtpm) démarré"
+
 # --- Kickstart v8 : osbuild.ks officiel (installe l'image embarquée)
 #     + overrides HYBRID (comptes, services, %post greeter). JAMAIS de
 #     kickstart sans la directive bootc/ostreecontainer — sinon installation
@@ -122,6 +132,9 @@ qemu-system-x86_64 \
   -cdrom "$ISO" \
   -drive "file=$WORK/disk.qcow2,if=virtio,format=qcow2" \
   -netdev user,id=n0,hostfwd=tcp::2222-:22 -device e1000,netdev=n0 \
+  -chardev socket,id=tpmchr,path="$WORK/swtpm-sock" \
+  -tpmdev emulator,id=tpm0,chardev=tpmchr \
+  -device tpm-crb,tpmdev=tpm0 \
   >"$WORK/qemu-install-stderr.log" 2>&1 &
 QEMU_PID=$!
 set -e
@@ -159,6 +172,9 @@ qemu-system-x86_64 \
   -drive "if=pflash,format=raw,file=$WORK/vars-boot.fd" \
   -drive "file=$WORK/disk.qcow2,if=virtio,format=qcow2" \
   -netdev user,id=n0,hostfwd=tcp::2222-:22 -device e1000,netdev=n0 \
+  -chardev socket,id=tpmchr,path="$WORK/swtpm-sock" \
+  -tpmdev emulator,id=tpm0,chardev=tpmchr \
+  -device tpm-crb,tpmdev=tpm0 \
   -monitor "unix:$WORK/qemu-mon.sock,server,nowait" \
   >"$WORK/qemu-boot-stderr.log" 2>&1 &
 QEMU_PID=$!
@@ -191,6 +207,11 @@ sleep 60   # laisser le système se stabiliser après login possibility
   echo "--- Sécurité (critères doc 09) ---"
   echo -n "SELinux (attendu Enforcing) : "; $SSH 'sestatus | grep -i "current mode"' 2>/dev/null || echo "non mesuré"
   echo ""
+  echo "--- Chiffrement (ADR-010, Phase 3 lot 1) ---"
+  echo -n "Volumes LUKS2 (attendu : 1 crypt) : "
+  $SSH 'lsblk -lno NAME,TYPE 2>/dev/null | grep -c crypt' 2>/dev/null || echo "0"
+  echo -n "Clevis bind TPM2 (root via sshpass root pwd lockée → lsblk) : "
+  $SSH 'lsblk -lno NAME,FSTYPE 2>/dev/null | grep -i luks | head -1' 2>/dev/null || echo "non mesuré"
   echo "--- Mesures (TCG = base reproductible, pas du matériel réel) ---"
   echo "--- RAM au repos (free -m) ---";  $SSH 'free -m' 2>/dev/null || echo "non mesuré"
   echo "--- systemd-analyze ---";        $SSH 'systemd-analyze' 2>/dev/null || echo "non mesuré"
