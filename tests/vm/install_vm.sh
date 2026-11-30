@@ -181,7 +181,7 @@ qemu-system-x86_64 \
   -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
   -drive "if=pflash,format=raw,file=$WORK/vars-boot.fd" \
   -drive "file=$WORK/disk.qcow2,if=virtio,format=qcow2" \
-  -netdev user,id=n0,hostfwd=tcp::2222-:22 -device e1000,netdev=n0 \
+  -netdev user,id=n0,hostfwd=tcp::2223-:22 -device e1000,netdev=n0 \
   -chardev socket,id=tpmchr,path="$WORK/swtpm-sock" \
   -tpmdev emulator,id=tpm0,chardev=tpmchr \
   -device tpm-crb,tpmdev=tpm0 \
@@ -192,15 +192,20 @@ set -e
 
 SSH_OK=0
 while [ $(( $(date +%s) - START_BOOT )) -lt "$TIMEOUT_BOOT_S" ]; do
-  if (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null; then exec 3>&- 3<&- || true; SSH_OK=1; break; fi
+  if (exec 3<>/dev/tcp/127.0.0.1/2223) 2>/dev/null; then exec 3>&- 3<&- || true; SSH_OK=1; break; fi
   sleep 15
 done
 BOOT_S=$(( $(date +%s) - START_BOOT ))
-[ "$SSH_OK" -eq 1 ] || { tail -30 "$LOG_BOOT" >&2 || true; fail "SSH non atteint en ${BOOT_S}s"; }
+if [ "$SSH_OK" -ne 1 ]; then
+  echo "--- stderr QEMU phase C (diagnostic) ---"
+  cat "$WORK/qemu-boot-stderr.log" 2>/dev/null || true
+  tail -30 "$LOG_BOOT" 2>/dev/null || true
+  fail "SSH non atteint en ${BOOT_S}s"
+fi
 ok "SSH joignable ${BOOT_S}s après le démarrage du disque installé (TCG)"
 
-# Mesures via SSH (sshpass + user du kickstart)
-SSH="sshpass -p hybrios01 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2222 hybride@127.0.0.1"
+# Mesures via SSH (sshpass + user du kickstart) — port 2223 phase C
+SSH="sshpass -p hybrios01 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2223 hybride@127.0.0.1"
 sleep 60   # laisser le système se stabiliser après login possibility
 
 {
