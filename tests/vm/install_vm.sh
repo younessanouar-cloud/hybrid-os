@@ -203,23 +203,31 @@ qemu-system-x86_64 \
 QEMU_PID=$!
 set -e
 
+# v25 : SSH RÉEL (exécuter `true` via sshpass) au lieu du /dev/tcp
+#       one-shot : le listener hostfwd de QEMU accepte la connexion AVANT
+#       que sshd du guest tourne (constat v24 : « SSH joignable 15s »
+#       puis TOUTES les mesures vides) — et avec LUKS le boot est plus
+#       lent que les 60 s fixes.
+SSH_BASE="sshpass -p hybrios01 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 SSH_OK=0
 while [ $(( $(date +%s) - START_BOOT )) -lt "$TIMEOUT_BOOT_S" ]; do
-  if (exec 3<>/dev/tcp/127.0.0.1/2223) 2>/dev/null; then exec 3>&- 3<&- || true; SSH_OK=1; break; fi
-  sleep 15
+  if $SSH_BASE -o ConnectTimeout=10 -p 2223 hybride@127.0.0.1 true 2>/dev/null; then
+    SSH_OK=1; break
+  fi
+  sleep 20
 done
 BOOT_S=$(( $(date +%s) - START_BOOT ))
 if [ "$SSH_OK" -ne 1 ]; then
   echo "--- stderr QEMU phase C (diagnostic) ---"
   cat "$WORK/qemu-boot-stderr.log" 2>/dev/null || true
-  tail -30 "$LOG_BOOT" 2>/dev/null || true
-  fail "SSH non atteint en ${BOOT_S}s"
+  tail -40 "$LOG_BOOT" 2>/dev/null || true
+  fail "SSH RÉEL non atteint en ${BOOT_S}s (commande true via sshpass)"
 fi
-ok "SSH joignable ${BOOT_S}s après le démarrage du disque installé (TCG)"
+ok "SSH RÉEL atteint ${BOOT_S}s après le démarrage du disque installé (TCG)"
 
 # Mesures via SSH (sshpass + user du kickstart) — port 2223 phase C
-SSH="sshpass -p hybrios01 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2223 hybride@127.0.0.1"
-sleep 60   # laisser le système se stabiliser après login possibility
+SSH="$SSH_BASE -p 2223 hybride@127.0.0.1"
+sleep 30   # laisser la session/le greeter finir de se stabiliser
 
 {
   echo "=== HYBRID OS — rapport installation & mesures (VM QEMU TCG) ==="
@@ -271,19 +279,19 @@ if [ "${CAPTURE:-0}" = "1" ]; then
     # État réel du greeter + faits sur le système installé (v7 : après
     # création explicite de l'alias dans le %post)
     ETAT=$(sshpass -p hybrios01 ssh -o StrictHostKeyChecking=no \
-           -o UserKnownHostsFile=/dev/null -p 2222 hybride@127.0.0.1 \
+           -o UserKnownHostsFile=/dev/null -p 2223 hybride@127.0.0.1 \
            'echo dm=$(systemctl is-active display-manager 2>/dev/null) enabled=$(systemctl is-enabled display-manager 2>/dev/null) default=$(systemctl get-default 2>/dev/null); ls -la /etc/systemd/system/display-manager.service 2>&1 | head -1; rpm -q kde-settings-plasmalogin plasma-workspace 2>&1 | head -2' \
            2>/dev/null || echo "ssh-ko")
     # v11 : QUI EST CONNECTÉ + journaux de TOUS les utilisateurs + état
     # LookAndFeel lu par le système installé lui-même (faits, pas hypothèses)
     DIAG11=$(sshpass -p hybrios01 ssh -o StrictHostKeyChecking=no \
-           -o UserKnownHostsFile=/dev/null -p 2222 hybride@127.0.0.1 \
+           -o UserKnownHostsFile=/dev/null -p 2223 hybride@127.0.0.1 \
            'echo "homes: $(ls /home/ 2>/dev/null)"; echo "who: $(who 2>/dev/null)"; echo "lookandfeel-system: $(kreadconfig6 --file /etc/xdg/kdeglobals --group KDE --key LookAndFeelPackage 2>/dev/null)"; for u in /home/*/; do u="${u%/}"; u="${u##*/}"; echo "log[$u]: $(cat $u/.config/opale-firstsetup.log 2>/dev/null | tail -12)"; done; echo "autostart: $(ls /etc/xdg/autostart/ 2>/dev/null | grep -iE "welcome|hybrid")"' \
            2>/dev/null || echo "lecture impossible")
     echo "$DIAG11" | tail -40
     # Journal du first-setup OPALE (v10 : sortie NON masquée)
     FIRSTSETUP_LOG=$(sshpass -p hybrios01 ssh -o StrictHostKeyChecking=no \
-           -o UserKnownHostsFile=/dev/null -p 2222 hybride@127.0.0.1 \
+           -o UserKnownHostsFile=/dev/null -p 2223 hybride@127.0.0.1 \
            'cat ~/.config/opale-firstsetup.log 2>/dev/null; echo "--- autostart welcome ---"; ls /etc/xdg/autostart/ 2>/dev/null | grep -iE "welcome|hybrid"' \
            2>/dev/null || echo "lecture impossible")
     echo "$FIRSTSETUP_LOG" | tail -30

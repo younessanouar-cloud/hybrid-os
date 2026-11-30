@@ -502,7 +502,7 @@ jobs:
           [ -n "$ISO_FILE" ] || { echo "Aucune ISO dans l'artefact"; exit 1; }
           CAPTURE=1 bash tests/vm/install_vm.sh "$ISO_FILE" 9000 2400 4096 40
 
-      - name: "Archiver rapports + captures (même en échec)"
+      - name: "Archiver rapports + captures + logs série (même en échec)"
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -510,6 +510,8 @@ jobs:
           path: |
             tests/reports/install-measure-report.txt
             tests/reports/captures/
+            tests/reports/install-serial.log
+            tests/reports/boot-installed-serial.log
           retention-days: 90
           if-no-files-found: warn
 

@@ -46,7 +46,7 @@ Rectangle {
         anchors.margins: 24
         Timer {
             interval: 1000; running: true; repeat: true
-            onTriggered: clock.text = Qt.formatDateTime(new Date(), "dddd dd MMMM  hh:mm")
+            onTriggered: clock.text = Qt.formatDateTime(new Date(), "dddd dd MMMM  hh:mm", Qt.locale("fr_FR"))
         }
     }
 
