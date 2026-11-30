@@ -171,6 +171,19 @@ ok "installation terminée en ${INSTALL_S}s (mode ${DISK_GB}G, RAM ${RAM_MB}Mo, 
 # C. Boot du système installé (disque seul, SSH attendu, mesures)
 # ---------------------------------------------------------------------
 echo "== Phase C : boot du système installé =="
+# --- Redémarrer swtpm pour la phase C (ADR-010 D4) : le mode unixio est
+#     mono-client — le swtpm se termine et supprime son socket quand le
+#     QEMU d'installation se déconnecte. Le tpmstate persiste (le TPM
+#     garde sa clé scellée LUKS).
+kill "$SWTPM_PID" 2>/dev/null || true
+rm -f "$WORK/swtpm-sock"
+swtpm socket --tpmstate dir="$WORK/tpmstate" \
+  --ctrl type=unixio,path="$WORK/swtpm-sock" \
+  --log file="$WORK/swtpm-c.log" &
+SWTPM_PID=$!
+for i in $(seq 1 10); do [ -S "$WORK/swtpm-sock" ] && break; sleep 0.5; done
+[ -S "$WORK/swtpm-sock" ] || fail "swtpm socket absent (phase C)"
+echo "TPM 2.0 émulé (swtpm) redémarré pour la phase C"
 START_BOOT=$(date +%s
 )
 set +e
