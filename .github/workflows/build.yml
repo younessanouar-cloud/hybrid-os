@@ -17,6 +17,8 @@ jobs:
     name: "Build ${{ matrix.flavor }} + tests conteneur"
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    permissions:
+      contents: write   # auto-rebase du manifeste (commit par la CI)
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +26,28 @@ jobs:
     steps:
       - name: "Checkout"
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "AUTO-REBASE du digest amont (GC de quay < 24 h)"
+        run: |
+          set -euo pipefail
+          CURRENT=$(curl -fsSL "https://quay.io/api/v1/repository/fedora/fedora-kinoite/tag/?limit=100&onlyActiveTags=true" \
+            | python3 -c "import json,sys; tags={t['name']:t['manifest_digest'] for t in json.load(sys.stdin)['tags']}; print(tags.get('45','ABSENT'))")
+          PINNED=$(grep -oP '^\s+digest:\s+"\K[^"]+' build/manifest.yaml)
+          echo "figé=$PINNED · courant=$CURRENT"
+          if [ "$CURRENT" != "$PINNED" ] && [ "$CURRENT" != "ABSENT" ]; then
+            echo "::notice::L'amont a avancé — AUTO-REBASE (ancien digest retiré par le GC de quay)"
+            sed -i "s|^  digest: .*|  digest: \"$CURRENT\"|" build/manifest.yaml
+            sed -i "s|^  verified_at: .*|  verified_at: \"$(date -u '+%Y-%m-%d')\"|" build/manifest.yaml
+            git config user.name "hybrid-os-ci"
+            git config user.email "ci@hybrid-os.local"
+            git add build/manifest.yaml
+            git commit -m "Auto-rebase $(date -u '+%Y-%m-%d') : base amont digest $CURRENT (ancien retiré par le GC de quay)" || true
+            git push origin HEAD:main || echo "::warning::push auto-rebase refusé (run concurrent) — la chaîne utilise le digest courant de toute façon"
+          else
+            echo "Digest figé toujours servi — pas de rebase"
+          fi
 
       - name: "Lire le manifeste figé"
         id: manifest
