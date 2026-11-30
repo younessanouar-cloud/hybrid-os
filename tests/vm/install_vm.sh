@@ -83,7 +83,17 @@ if [ ! -f "$OSBUILD_KS" ]; then
 fi
 echo "== Contenu osbuild.ks (kickstart officiel de l'ISO — preuve) =="
 grep -n -E "^(text|graphical|bootc|ostree|network|clearpart|part |user |rootpw|services|reboot|zerombr)" "$OSBUILD_KS" | head -25 || true
-cat "$OSBUILD_KS" > "$WORK/ks-hybrid-final.cfg"
+# --- v20 : REMPLACER la directive autopart d'osbuild.ks par la version
+#     LUKS2 chiffrée. La concaténation créait un conflit fatal
+#     « reqpart and autopart can't be used at the same time » (run
+#     46282448069 : installer terminé, pane dead). Le sed remplace
+#     la ligne autopart existante par la version chiffrée — pas de
+#     duplication. Passphrase de secours de TEST (documentée, remplacée
+#     par une passphrase aléatoire à la Phase 5 — ADR-010 D2).
+sed 's/^autopart.*/autopart --encrypted --luks-version=luks2 --passphrase=hybrios-test-2026/' \
+  "$OSBUILD_KS" > "$WORK/ks-hybrid-final.cfg"
+echo "== autopart après sed =="
+grep -n "autopart" "$WORK/ks-hybrid-final.cfg" || echo "ATTENTION : aucune ligne autopart — vérifier osbuild.ks"
 APPEND_INSTALL="${APPEND_BASE} inst.ks=http://10.0.2.2:8000/ks-final.cfg inst.text console=ttyS0,115200"
 echo "Paramètres install : $APPEND_INSTALL"
 
