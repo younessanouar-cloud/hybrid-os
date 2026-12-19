@@ -220,8 +220,35 @@ BOOT_S=$(( $(date +%s) - START_BOOT ))
 if [ "$SSH_OK" -ne 1 ]; then
   echo "--- stderr QEMU phase C (diagnostic) ---"
   cat "$WORK/qemu-boot-stderr.log" 2>/dev/null || true
+  echo "--- fin trace série boot (tail 40) ---"
   tail -40 "$LOG_BOOT" 2>/dev/null || true
-  fail "SSH RÉEL non atteint en ${BOOT_S}s (commande true via sshpass)"
+  # --- v26 : ARCHIVER LES PREUVES MÊME EN ÉCHEC (cause v25 explicite : le
+  #     chemin d'échec n'archivait RIEN — les cp ne s'exécutaient qu'à la
+  #     fin en cas de succès → artefact vide → diagnostic impossible).
+  mkdir -p tests/reports/captures
+  cp -f "$LOG_INSTALL" tests/reports/install-serial.log 2>/dev/null || true
+  cp -f "$LOG_BOOT"    tests/reports/boot-installed-serial.log 2>/dev/null || true
+  for f in qemu-install-stderr.log qemu-boot-stderr.log swtpm.log swtpm-c.log; do
+    [ -f "$WORK/$f" ] && cp -f "$WORK/$f" tests/reports/ || true
+  done
+  echo "--- v26 : 4 screendumps de l'état réel de l'écran (diagnostic visuel) ---"
+  N=0
+  for ATTENTE in 30 60 120; do
+    sleep "$ATTENTE"
+    N=$((N+1))
+    SHOT="$WORK/diag-$N.ppm"
+    echo "screendump $SHOT" | socat - UNIX-CONNECT:"$WORK/qemu-mon.sock" 2>/dev/null || true
+    CAPTURES_DIR="tests/reports/captures" WORK="$WORK" N="$N" python3 - <<'EOF' || true
+import os
+from PIL import Image
+src = os.path.join(os.environ["WORK"], f"diag-{os.environ['N']}.ppm")
+if os.path.exists(src):
+    dst = os.path.join(os.environ["CAPTURES_DIR"], f"diag-echec-{os.environ['N']}.png")
+    Image.open(src).convert("RGB").save(dst, "PNG")
+    print(f"diag-echec-{os.environ['N']}.png archivé")
+EOF
+  done
+  fail "SSH RÉEL non atteint en ${BOOT_S}s (commande true via sshpass) — logs série + screendumps archivés dans l'artefact"
 fi
 ok "SSH RÉEL atteint ${BOOT_S}s après le démarrage du disque installé (TCG)"
 
