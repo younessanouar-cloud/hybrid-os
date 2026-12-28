@@ -88,7 +88,12 @@ if [ ! -f "$OSBUILD_KS" ]; then
   [ -n "$OSBUILD_KS" ] || fail "osbuild.ks introuvable dans l'ISO — STRUCTURE À EXPLORER (voir bsdtar -tf)"
 fi
 echo "== Contenu osbuild.ks (kickstart officiel de l'ISO — preuve) =="
-grep -n -E "^(text|graphical|bootc|ostree|network|clearpart|part |user |rootpw|services|reboot|zerombr)" "$OSBUILD_KS" | head -25 || true
+cat -n "$OSBUILD_KS" | head -60 || true
+# --- v28 : archiver l'osbuild.ks D'ORIGINE dans l'artefact (les impressions
+#     filtrées n'ont jamais montré la directive de déploiement — preuve
+#     complète pour le diagnostic bootc/ostreecontainer/LUKS).
+mkdir -p tests/reports
+cp -f "$OSBUILD_KS" tests/reports/osbuild-ks-origine.cfg 2>/dev/null || true
 # --- v20 : REMPLACER la directive autopart d'osbuild.ks par la version
 #     LUKS2 chiffrée. La concaténation créait un conflit fatal
 #     « reqpart and autopart can't be used at the same time » (run
@@ -98,6 +103,18 @@ grep -n -E "^(text|graphical|bootc|ostree|network|clearpart|part |user |rootpw|s
 #     par une passphrase aléatoire à la Phase 5 — ADR-010 D2).
 sed 's/^autopart.*/autopart --encrypted --luks-version=luks2 --passphrase=hybrios-test-2026/' \
   "$OSBUILD_KS" > "$WORK/ks-hybrid-final.cfg"
+# --- v28 : REMPLACER la commande ostreecontainer par la commande bootc.
+#     CAUSE DOCUMENTÉE (bootc.dev/bootc/bootc-filesystem-encryption.7) :
+#     « Anaconda, via its bootc kickstart command (which drives
+#     to-filesystem directly): kickstart's --encrypted options set up LUKS
+#     during install » — la commande ostreecontainer déploie par le chemin
+#     ostree qui IGNORE --encrypted, prouvé par v26 + v27b : autopart
+#     --encrypted présent au kickstart final, racine XFS directe sur vda3,
+#     0 volume crypt. La commande bootc gère aussi le bootloader de façon
+#     intégrée (Fedora Magazine) — piste pour la panne ESP v27b.
+sed -i 's/^ostreecontainer/bootc/' "$WORK/ks-hybrid-final.cfg"
+echo "== commande de déploiement après sed (bootc attendu) =="
+grep -n -E '^(bootc|ostreecontainer)' "$WORK/ks-hybrid-final.cfg" || echo "ATTENTION : ni bootc ni ostreecontainer dans le KS final"
 echo "== autopart après sed =="
 grep -n "autopart" "$WORK/ks-hybrid-final.cfg" || echo "ATTENTION : aucune ligne autopart — vérifier osbuild.ks"
 APPEND_INSTALL="${APPEND_BASE} inst.ks=http://10.0.2.2:8000/ks-final.cfg inst.text console=ttyS0,115200"
