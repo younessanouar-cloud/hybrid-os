@@ -182,6 +182,9 @@ jobs:
       - name: "Checkout"
         uses: actions/checkout@v4
 
+      - name: "Ré-échelonner le digest amont (GC de quay — run 52205094698)"
+        run: bash tests/ci/resolve_digest.sh
+
       - name: "Lire le manifeste figé"
         id: manifest
         run: |
@@ -251,6 +254,9 @@ jobs:
     steps:
       - name: "Checkout"
         uses: actions/checkout@v4
+
+      - name: "Ré-échelonner le digest amont (GC de quay — run 52205094698)"
+        run: bash tests/ci/resolve_digest.sh
 
       - name: "Lire le manifeste figé"
         id: manifest
