@@ -65,7 +65,13 @@ bsdtar -xf "$ISO" -C "$WORK" images/pxeboot/vmlinuz images/pxeboot/initrd.img EF
   || fail "extraction impossible (structure ISO)"
 KERNEL="$WORK/images/pxeboot/vmlinuz"; INITRD="$WORK/images/pxeboot/initrd.img"
 STAGE2_LINE=$(grep -m1 -E '^[[:space:]]*linux' "$WORK/EFI/BOOT/grub.cfg" | head -1)
-APPEND_BASE=$(echo "$STAGE2_LINE" | awk '{for(i=3;i<=NF;i++) printf "%s ", $i}' | sed 's/\bquiet\b//')
+# --- v27 : STRIP des inst.ks hérités de l'ISO (CAUSE RACINE v26 prouvée) ---
+#     APPEND_BASE reprenait l'inst.ks=hd:...:/osbuild.ks de l'ISO → la cmdline
+#     avait DEUX kickstarts (log v26) → Anaconda fusionnait les deux fichiers
+#     et le autopart NON chiffré de l'ISO gagnait → racine XFS directe sur
+#     vda3, 0 volume crypt, 0 déverrouillage au boot. On ne garde que notre
+#     ks-final HTTP (osbuild.ks seddé + overrides).
+APPEND_BASE=$(echo "$STAGE2_LINE" | awk '{for(i=3;i<=NF;i++) printf "%s ", $i}' | sed 's/\bquiet\b//; s/\binst\.ks=[^ ]*//g')
 
 # --- v8 : kickstart FINAL = osbuild.ks officiel (installe l'image embarquée)
 #     + nos overrides (comptes, services, %post greeter). JAMAIS de kickstart
@@ -271,10 +277,10 @@ sleep 30   # laisser la session/le greeter finir de se stabiliser
   echo -n "SELinux (attendu Enforcing) : "; $SSH 'sestatus | grep -i "current mode"' 2>/dev/null || echo "non mesuré"
   echo ""
   echo "--- Chiffrement (ADR-010, Phase 3 lot 1) ---"
-  echo -n "Volumes LUKS2 (attendu : 1 crypt) : "
-  $SSH 'lsblk -lno NAME,TYPE 2>/dev/null | grep -c crypt' 2>/dev/null || echo "0"
-  echo -n "Clevis bind TPM2 (root via sshpass root pwd lockée → lsblk) : "
-  $SSH 'lsblk -lno NAME,FSTYPE 2>/dev/null | grep -i luks | head -1' 2>/dev/null || echo "non mesuré"
+  echo -n "Source de la racine (attendu /dev/mapper/luks-… ; vdaN direct = NON chiffré — preuve v26) : "
+  $SSH 'findmnt -no SOURCE / 2>/dev/null || echo "findmnt indisponible"'
+  echo -n "Volumes LUKS2 (lsblk, attendu 1) : "
+  $SSH 'lsblk -lno NAME,TYPE 2>/dev/null | grep -c crypt; true'
   echo "--- Mesures (TCG = base reproductible, pas du matériel réel) ---"
   echo "--- RAM au repos (free -m) ---";  $SSH 'free -m' 2>/dev/null || echo "non mesuré"
   echo "--- systemd-analyze ---";        $SSH 'systemd-analyze' 2>/dev/null || echo "non mesuré"
