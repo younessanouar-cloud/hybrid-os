@@ -519,6 +519,7 @@ jobs:
             tests/reports/install-serial.log
             tests/reports/boot-installed-serial.log
             tests/reports/osbuild-ks-origine.cfg
+            tests/reports/osbuild-base-ks-origine.cfg
           retention-days: 90
           if-no-files-found: warn
 

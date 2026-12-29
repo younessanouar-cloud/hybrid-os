@@ -94,29 +94,57 @@ cat -n "$OSBUILD_KS" | head -60 || true
 #     complète pour le diagnostic bootc/ostreecontainer/LUKS).
 mkdir -p tests/reports
 cp -f "$OSBUILD_KS" tests/reports/osbuild-ks-origine.cfg 2>/dev/null || true
-# --- v20 : REMPLACER la directive autopart d'osbuild.ks par la version
-#     LUKS2 chiffrée. La concaténation créait un conflit fatal
-#     « reqpart and autopart can't be used at the same time » (run
-#     46282448069 : installer terminé, pane dead). Le sed remplace
-#     la ligne autopart existante par la version chiffrée — pas de
-#     duplication. Passphrase de secours de TEST (documentée, remplacée
-#     par une passphrase aléatoire à la Phase 5 — ADR-010 D2).
-sed 's/^autopart.*/autopart --encrypted --luks-version=luks2 --passphrase=hybrios-test-2026/' \
-  "$OSBUILD_KS" > "$WORK/ks-hybrid-final.cfg"
+# --- v29 : RÉSOUDRE LA CHAÎNE %include (PREUVE v28 : osbuild.ks = stub de
+#     104 octets « %include /run/install/repo/osbuild-base.ks » — la VRAIE
+#     directive de déploiement + le VRAI partitionnement vivent dans
+#     osbuild-base.ks, jamais extrait ni modifié : tous les sed depuis v20
+#     ne touchaient qu'un stub, et l'autopart du stub CONFLITTAIT avec les
+#     part explicites du base (fstab UUIDs fantômes → emergency mode,
+#     runs v27b/v28 : Timed out waiting /boot 9dcaf0… et /boot/efi
+#     8400-EC79). On INLINE le base.ks à la place du %include pour
+#     contrôler ENFIN toutes les directives.
+BASE_KS=""
+for cand in osbuild-base.ks images/osbuild-base.ks ks/osbuild-base.ks osbuild/osbuild-base.ks; do
+  [ -f "$WORK/$cand" ] && BASE_KS="$WORK/$cand" && break
+done
+if [ -n "$BASE_KS" ]; then
+  echo "== osbuild-base.ks (VRAI kickstart — preuve) =="
+  cat -n "$BASE_KS" | head -60 || true
+  cp -f "$BASE_KS" tests/reports/osbuild-base-ks-origine.cfg 2>/dev/null || true
+  # ks-final = base.ks INLINÉ (à la place du %include) + stub SANS son
+  # autopart (le partitionnement du base.ks devient la source unique,
+  # plus de conflit part/autopart) + overrides ensuite.
+  sed -e '/^%include/d' -e '/^autopart/d' "$OSBUILD_KS" > "$WORK/ks-stub-sans-conflit.cfg"
+  { cat "$BASE_KS"; echo ""; cat "$WORK/ks-stub-sans-conflit.cfg"; } > "$WORK/ks-hybrid-final.cfg"
+else
+  echo "ATTENTION : osbuild-base.ks introuvable dans l'ISO — repli stub seul (chaîne %include NON résolue)"
+  sed -e '/^%include/d' "$OSBUILD_KS" > "$WORK/ks-hybrid-final.cfg"
+fi
+# --- v29 : chiffrer la VRAIE ligne de partitionnement du base.ks
+#     (autopart OU part / — on ne touche QUE la ligne racine, jamais
+#     /boot/efi ni /boot). Passphrase de secours de TEST (documentée,
+#     remplacée par une aléatoire à la Phase 5 — ADR-010 D2).
+if grep -qE '^autopart' "$WORK/ks-hybrid-final.cfg" 2>/dev/null; then
+  sed -i 's/^autopart.*/autopart --encrypted --luks-version=luks2 --passphrase=hybrios-test-2026/' "$WORK/ks-hybrid-final.cfg"
+  echo "== partitionnement après sed : autopart chiffré =="
+  grep -n "autopart" "$WORK/ks-hybrid-final.cfg"
+elif grep -qE '^part[[:space:]]+/([[:space:]]|$)' "$WORK/ks-hybrid-final.cfg" 2>/dev/null; then
+  sed -i -E '/^part[[:space:]]+\/([[:space:]]|$)/ s/$/ --encrypted --luks-version=luks2 --passphrase=hybrios-test-2026/' "$WORK/ks-hybrid-final.cfg"
+  echo "== partitionnement après sed : part / chiffré =="
+  grep -n -E '^part[[:space:]]|^autopart' "$WORK/ks-hybrid-final.cfg"
+else
+  echo "ATTENTION : ni autopart ni part / dans le KS final — vérifier le base.ks"
+fi
 # --- v28 : REMPLACER la commande ostreecontainer par la commande bootc.
 #     CAUSE DOCUMENTÉE (bootc.dev/bootc/bootc-filesystem-encryption.7) :
 #     « Anaconda, via its bootc kickstart command (which drives
 #     to-filesystem directly): kickstart's --encrypted options set up LUKS
-#     during install » — la commande ostreecontainer déploie par le chemin
-#     ostree qui IGNORE --encrypted, prouvé par v26 + v27b : autopart
-#     --encrypted présent au kickstart final, racine XFS directe sur vda3,
-#     0 volume crypt. La commande bootc gère aussi le bootloader de façon
-#     intégrée (Fedora Magazine) — piste pour la panne ESP v27b.
+#     during install » — le chemin ostree IGNORE --encrypted (prouvé
+#     v26/v27b/v28) et la commande bootc gère le bootloader de façon
+#     intégrée (Fedora Magazine). Le sed s'applique au VRAI fichier inliné.
 sed -i 's/^ostreecontainer/bootc/' "$WORK/ks-hybrid-final.cfg"
 echo "== commande de déploiement après sed (bootc attendu) =="
 grep -n -E '^(bootc|ostreecontainer)' "$WORK/ks-hybrid-final.cfg" || echo "ATTENTION : ni bootc ni ostreecontainer dans le KS final"
-echo "== autopart après sed =="
-grep -n "autopart" "$WORK/ks-hybrid-final.cfg" || echo "ATTENTION : aucune ligne autopart — vérifier osbuild.ks"
 APPEND_INSTALL="${APPEND_BASE} inst.ks=http://10.0.2.2:8000/ks-final.cfg inst.text console=ttyS0,115200"
 echo "Paramètres install : $APPEND_INSTALL"
 
