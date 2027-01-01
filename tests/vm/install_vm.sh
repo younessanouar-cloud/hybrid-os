@@ -94,57 +94,66 @@ cat -n "$OSBUILD_KS" | head -60 || true
 #     complète pour le diagnostic bootc/ostreecontainer/LUKS).
 mkdir -p tests/reports
 cp -f "$OSBUILD_KS" tests/reports/osbuild-ks-origine.cfg 2>/dev/null || true
-# --- v29 : RÉSOUDRE LA CHAÎNE %include (PREUVE v28 : osbuild.ks = stub de
-#     104 octets « %include /run/install/repo/osbuild-base.ks » — la VRAIE
-#     directive de déploiement + le VRAI partitionnement vivent dans
-#     osbuild-base.ks, jamais extrait ni modifié : tous les sed depuis v20
-#     ne touchaient qu'un stub, et l'autopart du stub CONFLITTAIT avec les
-#     part explicites du base (fstab UUIDs fantômes → emergency mode,
-#     runs v27b/v28 : Timed out waiting /boot 9dcaf0… et /boot/efi
-#     8400-EC79). On INLINE le base.ks à la place du %include pour
-#     contrôler ENFIN toutes les directives.
-BASE_KS=""
-for cand in osbuild-base.ks images/osbuild-base.ks ks/osbuild-base.ks osbuild/osbuild-base.ks; do
-  [ -f "$WORK/$cand" ] && BASE_KS="$WORK/$cand" && break
-done
-if [ -n "$BASE_KS" ]; then
-  echo "== osbuild-base.ks (VRAI kickstart — preuve) =="
-  cat -n "$BASE_KS" | head -60 || true
-  cp -f "$BASE_KS" tests/reports/osbuild-base-ks-origine.cfg 2>/dev/null || true
-  # ks-final = base.ks INLINÉ (à la place du %include) + stub SANS son
-  # autopart (le partitionnement du base.ks devient la source unique,
-  # plus de conflit part/autopart) + overrides ensuite.
-  sed -e '/^%include/d' -e '/^autopart/d' "$OSBUILD_KS" > "$WORK/ks-stub-sans-conflit.cfg"
-  { cat "$BASE_KS"; echo ""; cat "$WORK/ks-stub-sans-conflit.cfg"; } > "$WORK/ks-hybrid-final.cfg"
+# --- v30 : EXTRAIRE osbuild-base.ks POUR PREUVE (STOP-AND-RAISONNEMENT
+#     GLM 5.3, 01/01/2027). Il vit à la RACINE de l'ISO — résolu au
+#     runtime par le %include du stub (/run/install/repo = l'ISO montée
+#     comme repo d'installation). Contenu officiel documenté :
+#     osbuild/bib-kickstart-demo (README) + lab Red Hat
+#     rhde-bootc-provision ch2-iso : « ostreecontainer
+#     --url=/run/install/repo/container --transport=oci » + « %post bootc
+#     switch --mutate-in-place … ». Le v29 concluait « introuvable » parce
+#     qu'il cherchait des chemins dans $WORK SANS JAMAIS EXTRAIRE le
+#     fichier — conclusion fallacieuse, corrigée ici.
+#     On NE MODIFIE PAS son contenu : le %include du stub servi le résout
+#     au runtime (mécanisme PROUVÉ sain en v29 : image embarquée
+#     déployée + installation complète + boot sain).
+bsdtar -xf "$ISO" -C "$WORK" osbuild-base.ks 2>/dev/null || true
+BASE_KS="$WORK/osbuild-base.ks"
+if [ -s "$BASE_KS" ]; then
+  echo "== osbuild-base.ks (VRAI kickstart de déploiement — cat -n intégral, preuve) =="
+  cat -n "$BASE_KS"
+  cp -f "$BASE_KS" tests/reports/osbuild-base-ks-origine.cfg
+  echo "== directive de déploiement embarquée (preuve, NON modifiée) =="
+  grep -n -E '^(ostreecontainer|bootc)[[:space:]]' "$BASE_KS" \
+    || echo "ATTENTION : ni ostreecontainer ni bootc dans osbuild-base.ks — explorer l'ISO"
 else
-  echo "ATTENTION : osbuild-base.ks introuvable dans l'ISO — repli stub seul (chaîne %include NON résolue)"
-  sed -e '/^%include/d' "$OSBUILD_KS" > "$WORK/ks-hybrid-final.cfg"
+  echo "ATTENTION : osbuild-base.ks absent de la racine ISO — listing ISO archivé (exploration)"
+  bsdtar -tf "$ISO" > tests/reports/iso-listing.txt 2>/dev/null || true
+  grep -iE '\.ks$|\.cfg$' tests/reports/iso-listing.txt || true
 fi
-# --- v29 : chiffrer la VRAIE ligne de partitionnement du base.ks
-#     (autopart OU part / — on ne touche QUE la ligne racine, jamais
-#     /boot/efi ni /boot). Passphrase de secours de TEST (documentée,
-#     remplacée par une aléatoire à la Phase 5 — ADR-010 D2).
-if grep -qE '^autopart' "$WORK/ks-hybrid-final.cfg" 2>/dev/null; then
-  sed -i 's/^autopart.*/autopart --encrypted --luks-version=luks2 --passphrase=hybrios-test-2026/' "$WORK/ks-hybrid-final.cfg"
-  echo "== partitionnement après sed : autopart chiffré =="
-  grep -n "autopart" "$WORK/ks-hybrid-final.cfg"
-elif grep -qE '^part[[:space:]]+/([[:space:]]|$)' "$WORK/ks-hybrid-final.cfg" 2>/dev/null; then
-  sed -i -E '/^part[[:space:]]+\/([[:space:]]|$)/ s/$/ --encrypted --luks-version=luks2 --passphrase=hybrios-test-2026/' "$WORK/ks-hybrid-final.cfg"
-  echo "== partitionnement après sed : part / chiffré =="
-  grep -n -E '^part[[:space:]]|^autopart' "$WORK/ks-hybrid-final.cfg"
-else
-  echo "ATTENTION : ni autopart ni part / dans le KS final — vérifier le base.ks"
-fi
-# --- v28 : REMPLACER la commande ostreecontainer par la commande bootc.
-#     CAUSE DOCUMENTÉE (bootc.dev/bootc/bootc-filesystem-encryption.7) :
-#     « Anaconda, via its bootc kickstart command (which drives
-#     to-filesystem directly): kickstart's --encrypted options set up LUKS
-#     during install » — le chemin ostree IGNORE --encrypted (prouvé
-#     v26/v27b/v28) et la commande bootc gère le bootloader de façon
-#     intégrée (Fedora Magazine). Le sed s'applique au VRAI fichier inliné.
-sed -i 's/^ostreecontainer/bootc/' "$WORK/ks-hybrid-final.cfg"
-echo "== commande de déploiement après sed (bootc attendu) =="
-grep -n -E '^(bootc|ostreecontainer)' "$WORK/ks-hybrid-final.cfg" || echo "ATTENTION : ni bootc ni ostreecontainer dans le KS final"
+# --- v30 : LE FIX CENTRAL (racine de toute la saga v20→v29, établie en
+#     analysant le run v29 + l'historique git, 01/01/2027) : le kickstart
+#     SERVI (ks-final.cfg ci-dessous) était construit depuis le stub BRUT
+#     $OSBUILD_KS, alors que le sed chiffrement écrivait
+#     ks-hybrid-final.cfg… JAMAIS servi (code mort). AUCUN run depuis v20
+#     n'a donc servi autopart --encrypted : les conclusions « Anaconda
+#     ignore --encrypted sur autopart dans le flux ostree » (v27b) et
+#     « auto-déploy écrase le partitionnement chiffré » (v29) sont
+#     RÉFUTÉES — « racine XFS directe + 0 crypt » (v26/v27b/v29)
+#     s'explique intégralement par l'autopart BRUT du stub servi.
+#     v30 : on chiffre la ligne autopart DU STUB, options d'origine
+#     CONSERVÉES (--nohome --type=plain --fstype=xfs : l'image attend XFS ;
+#     sans --fstype le défaut autopart F45 serait btrfs) et on sert CE
+#     fichier seddé. Le %include reste : il apporte la directive de
+#     déploiement au runtime. Passphrase de TEST documentée (Phase 5 :
+#     aléatoire — ADR-010 D2).
+sed -E '/^autopart[[:space:]]/ { /--encrypted/! s/$/ --encrypted --luks-version=luks2 --passphrase=hybrios-test-2026/ }' \
+  "$OSBUILD_KS" > "$WORK/ks-stub-sedde.cfg"
+echo "== stub après sed (autopart chiffré, options d'origine conservées) =="
+cat -n "$WORK/ks-stub-sedde.cfg"
+grep -q '^autopart.*--encrypted' "$WORK/ks-stub-sedde.cfg" \
+  || fail "autopart --encrypted absent du stub seddé — partitionnement non chiffré"
+# NOTE v31 (à n'exécuter que si v30 installe SANS LUKS alors que
+#     --encrypted est réellement SERVI, preuve ks-final-servi.cfg à
+#     l'appui) : basculer la directive de déploiement extraite de
+#     osbuild-base.ks sur la commande kickstart « bootc » (pykickstart
+#     ≥ F43 : bootc [--stateroot S] --source-imgref SOURCE
+#     [--target-imgref T] [--bootloader none|grub|systemd] [--composefs] ;
+#     pour le payload embarqué : --source-imgref
+#     oci:/run/install/repo/container) — chemin recommandé par
+#     bootc.dev/bootc-filesystem-encryption.7 pour LUKS.
+#     JAMAIS de sed ostreecontainer→bootc : --url (ostree) ≠
+#     --source-imgref (bootc) = syntaxe invalide (piège documenté).
 APPEND_INSTALL="${APPEND_BASE} inst.ks=http://10.0.2.2:8000/ks-final.cfg inst.text console=ttyS0,115200"
 echo "Paramètres install : $APPEND_INSTALL"
 
@@ -160,19 +169,26 @@ for i in $(seq 1 10); do [ -S "$WORK/swtpm-sock" ] && break; sleep 0.5; done
 [ -S "$WORK/swtpm-sock" ] || fail "swtpm socket absent"
 echo "TPM 2.0 émulé (swtpm) démarré"
 
-# --- Kickstart v8 : osbuild.ks officiel (installe l'image embarquée)
-#     + overrides HYBRID (comptes, services, %post greeter). JAMAIS de
-#     kickstart sans la directive bootc/ostreecontainer — sinon installation
-#     RPM minimale sans bureau (constaté run 46044658628 : plasma-workspace
-#     absent du système installé, plasma-workspace présent dans l'image).
+# --- v30 : le kickstart SERVI est construit depuis le STUB SEDDÉ
+#     (ks-stub-sedde.cfg) — PLUS JAMAIS depuis le stub brut $OSBUILD_KS :
+#     c'est précisément le piège v20→v29 (sed sur un fichier jamais servi).
+#     + overrides HYBRID (comptes, services, %post greeter). Le %include du
+#     stub apporte la directive de déploiement au runtime (prouvé v29).
 {
   echo "text"
   echo "network --bootproto=dhcp --device=link --activate"
-  cat "$OSBUILD_KS"
+  cat "$WORK/ks-stub-sedde.cfg"
   cat tests/vm/ks-hybrid-overrides.cfg
 } > "$WORK/ks-final.cfg"
-echo "== Kickstart final (osbuild.ks + overrides) — lignes clés =="
-grep -n -E "^(text|graphical|bootc|ostree|user |rootpw|services|%post|reboot)" "$WORK/ks-final.cfg" | head -15 || true
+echo "== Kickstart final SERVI — lignes clés =="
+grep -n -E "^(text|graphical|%include|autopart|bootc|ostree|user |rootpw|services|%post|reboot)" "$WORK/ks-final.cfg" | head -20 || true
+# --- v30 : ASSERTION ANTI-PIÈGE — échec IMMÉDIAT si le kickstart SERVI
+#     n'est pas chiffré (plus jamais de run vert mesurant un kickstart
+#     différent de celui qu'on croit servir).
+grep -q '^autopart.*--encrypted --luks-version=luks2' "$WORK/ks-final.cfg" \
+  || fail "ks-final.cfg SERVI sans autopart --encrypted — lancement REFUSÉ (v30)"
+cp -f "$WORK/ks-final.cfg" tests/reports/ks-final-servi.cfg
+echo "== PREUVE : kickstart SERVI archivé (tests/reports/ks-final-servi.cfg) =="
 
 # Servi par l'hôte (10.0.2.2 = hôte vu depuis QEMU user networking)
 ( cd "$WORK" && python3 -m http.server 8000 >/dev/null 2>&1 ) &
@@ -321,11 +337,15 @@ sleep 30   # laisser la session/le greeter finir de se stabiliser
   echo "--- Sécurité (critères doc 09) ---"
   echo -n "SELinux (attendu Enforcing) : "; $SSH 'sestatus | grep -i "current mode"' 2>/dev/null || echo "non mesuré"
   echo ""
-  echo "--- Chiffrement (ADR-010, Phase 3 lot 1) ---"
-  echo -n "Source de la racine (attendu /dev/mapper/luks-… ; vdaN direct = NON chiffré — preuve v26) : "
-  $SSH 'findmnt -no SOURCE / 2>/dev/null || echo "findmnt indisponible"'
-  echo -n "Volumes LUKS2 (lsblk, attendu 1) : "
+  echo "--- Chiffrement (ADR-010, Phase 3 lot 1 — v30 : --encrypted ENFIN servi) ---"
+  echo -n "Backing réel de la racine (findmnt /sysroot — attendu /dev/mapper/luks-… ; /dev/vdaN = NON chiffré) : "
+  $SSH 'findmnt -no SOURCE /sysroot 2>/dev/null || echo "non mesuré"'
+  echo -n "(rappel : findmnt / = TOUJOURS composefs sur ostree/bootc — ambigu, ne prouve rien) : "
+  $SSH 'findmnt -no SOURCE / 2>/dev/null || true'
+  echo -n "Volumes LUKS2 (lsblk — attendu >=1 : racine + swap chiffrés par autopart) : "
   $SSH 'lsblk -lno NAME,TYPE 2>/dev/null | grep -c crypt; true'
+  echo -n "Crypttab installé : "
+  $SSH 'cat /etc/crypttab 2>/dev/null || echo "AUCUN — chiffrement non appliqué"'
   echo "--- Mesures (TCG = base reproductible, pas du matériel réel) ---"
   echo "--- RAM au repos (free -m) ---";  $SSH 'free -m' 2>/dev/null || echo "non mesuré"
   echo "--- systemd-analyze ---";        $SSH 'systemd-analyze' 2>/dev/null || echo "non mesuré"
