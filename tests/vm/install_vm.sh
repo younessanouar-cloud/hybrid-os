@@ -143,15 +143,16 @@ echo "== stub après sed (autopart chiffré, options d'origine conservées) =="
 cat -n "$WORK/ks-stub-sedde.cfg"
 grep -q '^autopart.*--encrypted' "$WORK/ks-stub-sedde.cfg" \
   || fail "autopart --encrypted absent du stub seddé — partitionnement non chiffré"
-# NOTE v31 (à n'exécuter que si v30 installe SANS LUKS alors que
-#     --encrypted est réellement SERVI, preuve ks-final-servi.cfg à
-#     l'appui) : basculer la directive de déploiement extraite de
-#     osbuild-base.ks sur la commande kickstart « bootc » (pykickstart
-#     ≥ F43 : bootc [--stateroot S] --source-imgref SOURCE
-#     [--target-imgref T] [--bootloader none|grub|systemd] [--composefs] ;
-#     pour le payload embarqué : --source-imgref
-#     oci:/run/install/repo/container) — chemin recommandé par
-#     bootc.dev/bootc-filesystem-encryption.7 pour LUKS.
+# NOTE REPLI BOOTC (à n'exécuter que si un run prouve qu'--encrypted
+#     réellement SERVI est ignoré, preuve ks-final-servi.cfg à l'appui —
+#     NON LE CAS en v30 : « Creating luks on /dev/vda3 » dans la trace
+#     série = le chemin ostree HONORE --encrypted) : basculer la
+#     directive de déploiement extraite de osbuild-base.ks sur la
+#     commande kickstart « bootc » (pykickstart ≥ F43 : bootc
+#     [--stateroot S] --source-imgref SOURCE [--target-imgref T]
+#     [--bootloader none|grub|systemd] [--composefs] ; pour le payload
+#     embarqué : --source-imgref oci:/run/install/repo/container) —
+#     chemin recommandé par bootc.dev/bootc-filesystem-encryption.7.
 #     JAMAIS de sed ostreecontainer→bootc : --url (ostree) ≠
 #     --source-imgref (bootc) = syntaxe invalide (piège documenté).
 APPEND_INSTALL="${APPEND_BASE} inst.ks=http://10.0.2.2:8000/ks-final.cfg inst.text console=ttyS0,115200"
@@ -228,7 +229,27 @@ while [ $(( $(date +%s) - START_INSTALL )) -lt "$TIMEOUT_INSTALL_S" ]; do
   fi
   sleep 30
 done
-kill "$QEMU_PID" 2>/dev/null || true; QEMU_PID=""
+kill "$QEMU_PID" 2>/dev/null || true
+# --- v31 : attendre la MORT RÉELLE du QEMU d'installation avant la
+#     phase C (preuve run 53188762881 : l'installation chiffrée TERMINÉE en
+#     2281 s — « Creating luks on /dev/vda3 » + « Creating xfs on
+#     /dev/mapper/luks-… » = PREMIER chiffrement réellement appliqué —
+#     mais phase C morte-née : « Failed to get "write" lock — Is another
+#     process using the image? » : le QEMU B n'avait pas encore relâché
+#     disk.qcow2 au lancement du QEMU C → 40 min d'attente SSH inutile,
+#     aucune mesure). SIGTERM → attente de mort (60 s max) → SIGKILL →
+#     wait (reap : libération du verrou garantie avant la phase C).
+for _i in $(seq 1 60); do
+  if ! kill -0 "$QEMU_PID" 2>/dev/null; then break; fi
+  sleep 1
+done
+if kill -0 "$QEMU_PID" 2>/dev/null; then
+  echo "ATTENTION : QEMU d'installation toujours vivant après 60 s — SIGKILL"
+  kill -9 "$QEMU_PID" 2>/dev/null || true
+  sleep 2
+fi
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
 INSTALL_S=$(( $(date +%s) - START_INSTALL ))
 [ "$DONE" -eq 1 ] || { echo "Installation non terminée en ${INSTALL_S}s — extrait trace :"
                        tail -30 "$LOG_INSTALL" >&2 || true; fail "installation incomplète"; }
@@ -269,6 +290,15 @@ qemu-system-x86_64 \
   >"$WORK/qemu-boot-stderr.log" 2>&1 &
 QEMU_PID=$!
 set -e
+# --- v31 : échec RAPIDE si le QEMU C est mort-né (preuve 53188762881 :
+#     verrou qcow2 → QEMU mort au lancement → 40 min d'attente SSH
+#     inutile) — on vérifie qu'il est VIVANT 5 s après le lancement.
+sleep 5
+if ! kill -0 "$QEMU_PID" 2>/dev/null; then
+  echo "--- stderr QEMU phase C (mort dans les 5 s — verrou/chemin ?) ---"
+  cat "$WORK/qemu-boot-stderr.log" 2>/dev/null || true
+  fail "QEMU phase C mort-né — cause ci-dessus (échec immédiat, plus d'attente SSH inutile)"
+fi
 
 # v25 : SSH RÉEL (exécuter `true` via sshpass) au lieu du /dev/tcp
 #       one-shot : le listener hostfwd de QEMU accepte la connexion AVANT
